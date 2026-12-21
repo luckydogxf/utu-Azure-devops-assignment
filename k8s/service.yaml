@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: utu-sample-app
+  namespace: utu
+spec:
+  type: LoadBalancer
+  selector:
+    app: utu-sample-app
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: http

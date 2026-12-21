@@ -1,0 +1,11 @@
+subscription_id = "REPLACE_WITH_SUBSCRIPTION_ID"
+azure_environment = "china"
+location = "chinanorth2"
+prefix = "utu-test"
+acr_name = "REPLACEWITHUNIQUEACR"
+aks_node_count = 2
+aks_vm_size = "Standard_D2s_v5"
+enable_connectivity_test_vm = true
+admin_cidr = "REPLACE_WITH_YOUR_PUBLIC_IP/32"
+ssh_public_key = "ssh-ed25519 REPLACE_WITH_PUBLIC_KEY"
+github_actions_object_id = ""
