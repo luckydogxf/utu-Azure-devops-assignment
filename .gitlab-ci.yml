@@ -1,0 +1,142 @@
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - when: never
+stages:
+  - lint
+  - build
+  - deploy
+
+variables:
+  IMAGE_NAME: "utu-sample-app"
+  IMAGE_TAG: "$CI_COMMIT_SHA"
+  K8S_NAMESPACE: "utu"
+  K8S_DEPLOYMENT_NAME: "utu-sample-app"
+  K8S_CONTAINER_NAME: "app"
+
+
+# =====================================
+# Stage 1: Python Lint
+# =====================================
+lint:
+  stage: lint
+  image: python:3.12-slim
+
+  script:
+    - pip install ruff
+    - ruff check app/
+
+# =====================================
+# Stage 2: Build and Push to ACR
+# =====================================
+build:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:latest
+
+  id_tokens:
+    AZURE_ID_TOKEN:
+      aud: $AZURE_OIDC_AUDIENCE
+
+  script:
+    # Azure authentication
+    - az cloud set --name "$AZURE_ENVIRONMENT"
+
+    - >
+      az login
+      --service-principal
+      --username "$AZURE_CLIENT_ID"
+      --tenant "$AZURE_TENANT_ID"
+      --federated-token "$AZURE_ID_TOKEN"
+
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+
+    # Build and push Docker image to ACR
+    - cd app
+
+    - >
+      az acr build
+      --registry "$ACR_NAME"
+      --image "$IMAGE_NAME:$IMAGE_TAG"
+      --file Dockerfile
+      .
+
+    - echo "Image build completed"
+    - echo "Image: $ACR_LOGIN_SERVER/$IMAGE_NAME:$IMAGE_TAG"
+
+# =====================================
+# Stage 3: Deploy to AKS
+# =====================================
+deploy:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:latest
+
+  id_tokens:
+    AZURE_ID_TOKEN:
+      aud: $AZURE_OIDC_AUDIENCE
+
+  script:
+    # Azure authentication
+    - az cloud set --name "$AZURE_ENVIRONMENT"
+
+    - >
+      az login
+      --service-principal
+      --username "$AZURE_CLIENT_ID"
+      --tenant "$AZURE_TENANT_ID"
+      --federated-token "$AZURE_ID_TOKEN"
+
+    - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+
+    # Install kubectl and kubelogin
+    - >
+      az aks install-cli
+      --install-location /usr/local/bin/kubectl
+      --kubelogin-install-location /usr/local/bin/kubelogin
+
+    # Get AKS credentials
+    - >
+      az aks get-credentials
+      --resource-group "$RESOURCE_GROUP"
+      --name "$AKS_CLUSTER"
+      --overwrite-existing
+
+    - kubelogin convert-kubeconfig -l azurecli
+
+    # Verify AKS connection
+    - kubectl get nodes
+
+    # Create namespace
+    - >
+      kubectl create namespace "$K8S_NAMESPACE"
+      --dry-run=client -o yaml | kubectl apply -f -
+
+    # Prepare Kubernetes manifests
+    - mkdir -p rendered-k8s
+    - cp -R k8s/. rendered-k8s/
+
+    # Replace image placeholders
+    - >
+      find rendered-k8s -type f
+      \( -name "*.yaml" -o -name "*.yml" \)
+      -exec sed -i
+      "s|ACR_LOGIN_SERVER|$ACR_LOGIN_SERVER|g; s|IMAGE_TAG|$IMAGE_TAG|g"
+      {} +
+
+    # Deploy application
+    - kubectl apply -f rendered-k8s/
+
+    # Wait for rollout
+    - >
+      kubectl rollout status
+      deployment/"$K8S_DEPLOYMENT_NAME"
+      -n "$K8S_NAMESPACE"
+      --timeout=180s
+
+    # Verify deployment
+    - kubectl get deployment -n "$K8S_NAMESPACE"
+    - kubectl get pods -n "$K8S_NAMESPACE"
+    - kubectl get services -n "$K8S_NAMESPACE"
+
+  environment:
+    name: production
